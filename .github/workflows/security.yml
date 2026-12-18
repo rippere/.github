@@ -1,0 +1,64 @@
+# Reusable: secret scan over full history, workflow audit, Python dependency audit,
+# and (public repos) dependency review on PRs.
+name: security
+on:
+  workflow_call:
+    inputs:
+      pip-audit: {type: boolean, default: true}
+      dependency-review: {type: boolean, default: false, description: "Public repos only (needs dependency graph)."}
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    name: secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: gitleaks (full history)
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            git /repo --redact --verbose --exit-code 1
+
+  workflows:
+    name: workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: zizmor (workflow security audit)
+        run: |
+          if [ -d .github/workflows ]; then uvx zizmor@1.33.1 --offline --format=github .github/workflows; fi
+
+  deps:
+    name: deps
+    if: inputs.pip-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: pip-audit (locked deps)
+        run: |
+          if [ ! -f uv.lock ]; then echo "no uv.lock, skipping"; exit 0; fi
+          uv export --format requirements-txt --no-hashes --all-extras > "$RUNNER_TEMP/req.txt"
+          uvx pip-audit --strict -r "$RUNNER_TEMP/req.txt"
+
+  review:
+    name: dependency-review
+    if: inputs.dependency-review && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high

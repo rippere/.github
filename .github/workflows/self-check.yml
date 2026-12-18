@@ -1,0 +1,54 @@
+# This repo's own CI: the pipeline is held to the same standard it enforces.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: actionlint
+        run: uvx --from actionlint-py actionlint -color .github/workflows/*.yml templates/ci.yml
+      - name: zizmor
+        run: uvx zizmor@1.33.1 --offline --min-severity=low --format=github .github/workflows templates .github/dependabot.yml
+      - name: Ruleset + dependabot JSON/YAML parse
+        run: |
+          for f in rulesets/*.json; do python3 -m json.tool "$f" >/dev/null; done
+          uvx --from pyyaml python -c "import yaml,sys; [yaml.safe_load(open(f)) for f in sys.argv[1:]]" templates/*.yml .github/dependabot.yml
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
+
+  security:
+    uses: ./.github/workflows/security.yml # zizmor: ignore[self-repository] -- keep syntax actionlint understands
+    with:
+      pip-audit: false
+      dependency-review: true
+
+  gate:
+    name: gate
+    if: always()
+    needs: [lint, security]
+    runs-on: ubuntu-latest
+    steps:
+      - name: All required jobs green
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do case "$r" in success|skipped) ;; *) exit 1;; esac; done

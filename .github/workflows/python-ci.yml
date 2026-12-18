@@ -1,0 +1,56 @@
+# Reusable: lint, format-check, test, coverage gate for uv-managed Python projects.
+name: python-ci
+on:
+  workflow_call:
+    inputs:
+      python-version: {type: string, default: "3.12"}
+      working-directory: {type: string, default: "."}
+      coverage-min: {type: number, default: 0, description: "Fail under this line-coverage %. 0 = report only."}
+      pytest-args: {type: string, default: ""}
+      ruff: {type: boolean, default: true}
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: python
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          python-version: ${{ inputs.python-version }}
+      - name: Install (locked when uv.lock exists)
+        run: |
+          if [ -f uv.lock ]; then uv sync --locked --all-extras --dev
+          else uv sync --all-extras --dev; fi
+      - name: Ruff lint
+        if: inputs.ruff
+        run: uvx ruff check --output-format=github .
+      - name: Ruff format
+        if: inputs.ruff
+        run: uvx ruff format --check --diff .
+      - name: Tests + coverage
+        env:
+          COV_MIN: ${{ inputs.coverage-min }}
+          PYTEST_ARGS: ${{ inputs.pytest-args }}
+        run: |
+          # shellcheck disable=SC2086
+          uv run --with pytest --with pytest-cov pytest $PYTEST_ARGS \
+            --cov --cov-report=term-missing:skip-covered --cov-report=xml \
+            --cov-fail-under="$COV_MIN"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: coverage-xml
+          path: ${{ inputs.working-directory }}/coverage.xml
+          if-no-files-found: ignore
+          retention-days: 14

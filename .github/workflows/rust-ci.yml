@@ -1,0 +1,64 @@
+# Reusable: format-check, clippy (warnings are errors), test, and cargo-deny for Rust projects.
+name: rust-ci
+on:
+  workflow_call:
+    inputs:
+      working-directory: {type: string, default: "."}
+      toolchain: {type: string, default: "stable"}
+      features: {type: string, default: "", description: "Passed to cargo as-is, e.g. --all-features or --features foo,bar."}
+      deny: {type: boolean, default: true, description: "Run cargo deny check when deny.toml exists."}
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      CARGO_TERM_COLOR: always
+      FEATURES: ${{ inputs.features }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: ${{ inputs.toolchain }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ${{ inputs.working-directory }}
+      - name: Require Cargo.lock (every cargo step runs --locked)
+        run: |
+          root=$(dirname "$(cargo locate-project --workspace --message-format plain)")
+          if [ ! -f "$root/Cargo.lock" ]; then
+            echo "::error::No Cargo.lock in $root. Run 'cargo generate-lockfile' and commit it; CI builds with --locked."
+            exit 1
+          fi
+      - name: cargo fmt
+        run: cargo fmt --all --check
+      - name: cargo clippy
+        run: |
+          # shellcheck disable=SC2086
+          cargo clippy --all-targets --locked $FEATURES -- -D warnings
+      - name: cargo test
+        run: |
+          # shellcheck disable=SC2086
+          cargo test --all-targets --locked $FEATURES
+      - name: Look for deny.toml
+        id: deny
+        if: inputs.deny
+        run: |
+          if [ -f deny.toml ]; then echo "found=true" >> "$GITHUB_OUTPUT"; else echo "no deny.toml, skipping cargo deny"; fi
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        if: steps.deny.outputs.found == 'true'
+        with:
+          tool: cargo-deny
+      - name: cargo deny
+        if: steps.deny.outputs.found == 'true'
+        run: cargo deny check

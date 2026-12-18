@@ -13,3 +13,10 @@ updates:
     open-pull-requests-limit: 5
     groups:
       minor-and-patch: {update-types: [minor, patch]}
+  - package-ecosystem: cargo
+    directory: /
+    schedule: {interval: weekly}
+    cooldown: {default-days: 7}
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch: {update-types: [minor, patch]}

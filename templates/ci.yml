@@ -28,13 +28,18 @@ jobs:
     with:
       working-directory: "."
 
+  rust:
+    uses: rippere/.github/.github/workflows/rust-ci.yml@0000000000000000000000000000000000000000 # v1
+    with:
+      working-directory: "."
+
   security:
     uses: rippere/.github/.github/workflows/security.yml@0000000000000000000000000000000000000000 # v1
 
   gate:
     name: gate
     if: always()
-    needs: [python, node, security]
+    needs: [python, node, rust, security]
     runs-on: ubuntu-latest
     steps:
       - name: All required jobs green
